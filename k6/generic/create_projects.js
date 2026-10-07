@@ -6,6 +6,7 @@ import { getCookies, login } from "../rancher/rancher_utils.js";
 import { getPrincipalIds, getCurrentUserPrincipalId, getClusterIds } from "../rancher/rancher_users_utils.js";
 import { createPRTB, checkPRTB, deletePRTBsByDescriptionLabel } from "../rbac/rbac_utils.js";
 import { customHandleSummary } from './k6_utils.js';
+import { stringify } from "../generic/generic_utils.js";
 
 // Parameters
 const prtbDescription = "Test-Project-PRTB"
@@ -158,7 +159,7 @@ export function createProjects(data) {
         sleep(Math.random())
       }
       if (alreadyExists) {
-        console.log(`[Attempt ${j + 1}/${createAttempts}] ${JSON.parse(response.body).message}. Skipping...`)
+        console.log(`[Attempt ${j + 1}/${createAttempts}] ${stringify(JSON.parse(response.body).message)}. Skipping...`)
         sleep(Math.random())
         break
       }
