@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rancher/dartboard/internal/dart"
 	"github.com/rancher/dartboard/internal/tofu"
 )
 
@@ -39,7 +40,7 @@ func TestBatchRunnerReturnsPersistenceFailure(t *testing.T) {
 		"second": {Name: "second", Imported: true},
 	}
 	batch := []tofu.Cluster{{Name: "first"}, {Name: "second"}}
-	runner := NewSequencedBatchRunner[tofu.Cluster](len(batch))
+	runner := NewSequencedBatchRunner[tofu.Cluster](len(batch), dart.DefaultPodStatusTimeout)
 	done := make(chan error, 1)
 
 	go func() {
@@ -64,7 +65,7 @@ func TestBatchWriterDrainsAfterPersistenceFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runner := NewSequencedBatchRunner[tofu.Cluster](1)
+	runner := NewSequencedBatchRunner[tofu.Cluster](1, dart.DefaultPodStatusTimeout)
 	statuses := map[string]*ClusterStatus{"cluster": {Name: "cluster"}}
 
 	runner.wgWriter.Add(1)
@@ -99,7 +100,7 @@ func TestBatchRunnerWaitsForPersistence(t *testing.T) {
 	}
 	batch := []tofu.Cluster{{Name: "first"}, {Name: "second"}}
 
-	runner := NewSequencedBatchRunner[tofu.Cluster](len(batch))
+	runner := NewSequencedBatchRunner[tofu.Cluster](len(batch), dart.DefaultPodStatusTimeout)
 	if err := runner.Run(batch, statuses, path, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +114,22 @@ func TestBatchRunnerWaitsForPersistence(t *testing.T) {
 		status := persisted[cluster.Name]
 		if status == nil || !status.New || !status.Imported {
 			t.Fatalf("batch returned before persisting %s: %+v", cluster.Name, status)
+		}
+	}
+}
+
+func TestNewSequencedBatchRunnerUsesConfiguredPodStatusTimeout(t *testing.T) {
+	br := NewSequencedBatchRunner[tofu.Cluster](2, 90*time.Second)
+	if br.PodStatusTimeout != 90*time.Second {
+		t.Fatalf("expected the configured timeout to be used, got %s", br.PodStatusTimeout)
+	}
+}
+
+func TestNewSequencedBatchRunnerRejectsNonPositivePodStatusTimeout(t *testing.T) {
+	for _, timeout := range []time.Duration{0, -1 * time.Second} {
+		br := NewSequencedBatchRunner[tofu.Cluster](1, timeout)
+		if br.PodStatusTimeout != dart.DefaultPodStatusTimeout {
+			t.Fatalf("expected %s to fall back to the default, got %s", timeout, br.PodStatusTimeout)
 		}
 	}
 }
