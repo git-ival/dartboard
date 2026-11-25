@@ -879,7 +879,7 @@ func chartInstallRancherIngress(cluster *tofu.Cluster) error {
 // cluster is deployed.
 func chartInstallRancherMonitoring(r *dart.Dart, cluster *tofu.Cluster, clusterID, clusterName, mimirURL string) error {
 	if useLegacyRancherMonitoring(r) {
-		major, minor := parseRancherMajorMinor(r.ChartVariables.RancherVersion)
+		major, minor := rancherMajorMinor(r.ChartVariables.RancherVersion)
 		rancherMinorVersion := fmt.Sprintf("%d.%d", major, minor)
 
 		return chartInstallLegacyRancherMonitoring(r, cluster, rancherMinorVersion, clusterID, clusterName, mimirURL)
@@ -891,22 +891,9 @@ func chartInstallRancherMonitoring(r *dart.Dart, cluster *tofu.Cluster, clusterI
 // useLegacyRancherMonitoring reports whether the legacy rancher-monitoring
 // chart (Rancher < 2.15) is installed instead of kube-prometheus-stack.
 func useLegacyRancherMonitoring(r *dart.Dart) bool {
-	major, minor := parseRancherMajorMinor(r.ChartVariables.RancherVersion)
+	major, minor := rancherMajorMinor(r.ChartVariables.RancherVersion)
 
 	return !r.ChartVariables.ForceKubePrometheusStack && (major < 2 || (major == 2 && minor < 15))
-}
-
-// parseRancherMajorMinor extracts the major and minor numbers from a version
-// such as "2.9.1" or "v2.15.0-alpha1". Missing or non-numeric parts are 0.
-func parseRancherMajorMinor(version string) (major, minor int) {
-	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
-	major, _ = strconv.Atoi(parts[0])
-
-	if len(parts) > 1 {
-		minor, _ = strconv.Atoi(parts[1])
-	}
-
-	return major, minor
 }
 
 func chartInstallLegacyRancherMonitoring(r *dart.Dart, cluster *tofu.Cluster, rancherMinorVersion, clusterID, clusterName, mimirURL string) error {
