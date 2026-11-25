@@ -775,7 +775,7 @@ func chartInstallRancherIngress(cluster *tofu.Cluster) error {
 // cluster is deployed.
 func chartInstallRancherMonitoring(r *dart.Dart, cluster *tofu.Cluster, clusterID, clusterName, mimirURL string) error {
 	if useLegacyRancherMonitoring(r) {
-		major, minor := parseRancherMajorMinor(r.ChartVariables.RancherVersion)
+		major, minor := rancherMajorMinor(r.ChartVariables.RancherVersion)
 		rancherMinorVersion := fmt.Sprintf("%d.%d", major, minor)
 
 		return chartInstallLegacyRancherMonitoring(r, cluster, rancherMinorVersion, clusterID, clusterName, mimirURL)
@@ -784,14 +784,15 @@ func chartInstallRancherMonitoring(r *dart.Dart, cluster *tofu.Cluster, clusterI
 	return chartInstallKubePrometheusStack(r, cluster, clusterID, clusterName, mimirURL)
 }
 
-// rancherMajorMinor parses "[v]MAJOR.MINOR[...]"; malformed or short versions yield 0, 0.
+// rancherMajorMinor parses "[v]MAJOR[.MINOR[...]]"; missing or non-numeric parts yield 0.
 func rancherMajorMinor(version string) (major, minor int) {
 	parts := strings.SplitN(strings.TrimPrefix(version, "v"), ".", 3)
-	if len(parts) < 2 {
-		return 0, 0
-	}
 
 	major, _ = strconv.Atoi(parts[0])
+	if len(parts) < 2 {
+		return major, 0
+	}
+
 	// leading digits only, so "2.16-head" yields 16
 	digits := parts[1]
 	if end := strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }); end >= 0 {
@@ -815,22 +816,9 @@ func rancherImageRepository(version string) string {
 // useLegacyRancherMonitoring reports whether the legacy rancher-monitoring
 // chart (Rancher < 2.15) is installed instead of kube-prometheus-stack.
 func useLegacyRancherMonitoring(r *dart.Dart) bool {
-	major, minor := parseRancherMajorMinor(r.ChartVariables.RancherVersion)
+	major, minor := rancherMajorMinor(r.ChartVariables.RancherVersion)
 
 	return !r.ChartVariables.ForceKubePrometheusStack && (major < 2 || (major == 2 && minor < 15))
-}
-
-// parseRancherMajorMinor extracts the major and minor numbers from a version
-// such as "2.9.1" or "v2.15.0-alpha1". Missing or non-numeric parts are 0.
-func parseRancherMajorMinor(version string) (major, minor int) {
-	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
-	major, _ = strconv.Atoi(parts[0])
-
-	if len(parts) > 1 {
-		minor, _ = strconv.Atoi(parts[1])
-	}
-
-	return major, minor
 }
 
 func chartInstallLegacyRancherMonitoring(r *dart.Dart, cluster *tofu.Cluster, rancherMinorVersion, clusterID, clusterName, mimirURL string) error {
