@@ -38,7 +38,7 @@ func TestGetRancherValsJSONImageRepository(t *testing.T) {
 		{"2.15.0", "", ""},
 		{"2.16.0", "custom/rancher", ""},
 	} {
-		vals := getRancherValsJSON(tc.override, "v"+tc.version, "pw", "host", nil, 1)
+		vals := getRancherValsJSON(tc.version, tc.override, "v"+tc.version, "pw", "host", nil, 1)
 		image := vals["image"].(map[string]any)
 		got, _ := image["repository"].(string)
 

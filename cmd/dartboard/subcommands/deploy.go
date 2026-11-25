@@ -140,7 +140,7 @@ func Deploy(ctx context.Context, cli *cli.Command) error {
 	if upstreamDeployed && r.ChartVariables.RancherImageTagOverride != "" {
 		rancherImageTag = r.ChartVariables.RancherImageTagOverride
 
-		image := "rancher/rancher"
+		image := rancherImageRepository(rancherVersion)
 		if r.ChartVariables.RancherImageOverride != "" {
 			image = r.ChartVariables.RancherImageOverride
 		}
@@ -784,7 +784,7 @@ func chartInstallRancher(r *dart.Dart, rancherImageTag string, cluster *tofu.Clu
 
 	extraEnv = append(extraEnv, r.ChartVariables.ExtraEnvironmentVariables...)
 
-	chartVals := getRancherValsJSON(r.ChartVariables.RancherImageOverride, rancherImageTag, r.ChartVariables.AdminPassword, rancherClusterName, extraEnv, r.ChartVariables.RancherReplicas)
+	chartVals := getRancherValsJSON(r.ChartVariables.RancherVersion, r.ChartVariables.RancherImageOverride, rancherImageTag, r.ChartVariables.AdminPassword, rancherClusterName, extraEnv, r.ChartVariables.RancherReplicas)
 	if !r.ChartVariables.RancherDevSettings {
 		delete(chartVals, "livenessProbe")
 	}
@@ -1284,7 +1284,7 @@ func getGrafanaValsJSON(r *dart.Dart, name, url, ingressClass string) map[string
 	}
 }
 
-func getRancherValsJSON(rancherImageOverride, rancherImageTag, bootPwd, hostname string, extraEnv []map[string]any, replicas int) map[string]any {
+func getRancherValsJSON(rancherVersion, rancherImageOverride, rancherImageTag, bootPwd, hostname string, extraEnv []map[string]any, replicas int) map[string]any {
 	result := map[string]any{
 		"bootstrapPassword": bootPwd,
 		"hostname":          hostname,
@@ -1301,8 +1301,7 @@ func getRancherValsJSON(rancherImageOverride, rancherImageTag, bootPwd, hostname
 
 	if rancherImageOverride != "" {
 		result["rancherImage"] = rancherImageOverride
-	} else if repo := rancherImageRepository(rancherImageTag); repo != "rancher/rancher" {
-		// Pin the renamed server image from 2.16; older charts already default to rancher/rancher.
+	} else if repo := rancherImageRepository(rancherVersion); repo != "rancher/rancher" {
 		result["image"].(map[string]any)["repository"] = repo
 	}
 
