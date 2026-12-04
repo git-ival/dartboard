@@ -98,6 +98,19 @@ export function list(cookies, filters = "") {
   }
 }
 
+// Records the page checks (tagged with the HTTP status) and ends the iteration on a non-200,
+// so a failed page is reported with its status and body instead of silently ending the listing early.
+function checkPage(res, paginationLabel) {
+  const criteria = {}
+  criteria[`listing ${resource} from cluster ${cluster} (${paginationLabel}) succeeds`] = (r) => r.status === 200
+  criteria[`no slow pagination errors (410 Gone) detected`] = (r) => r.status !== 410
+  check(res, criteria, { status: String(res.status) })
+
+  if (res.status !== 200) {
+    fail(`listing ${resource} (${paginationLabel}) failed: HTTP ${res.status} for ${res.url}: ${String(res.body).slice(0, 500)}`)
+  }
+}
+
 function listWithK8sStylePagination(url, cookies, filters) {
   let revision = null
   let continueToken = null
@@ -109,14 +122,11 @@ function listWithK8sStylePagination(url, cookies, filters) {
       urlSuffix
 
     const res = http.get(fullUrl, { cookies: cookies })
-
-    const criteria = {}
-    criteria[`listing ${resource} from cluster ${cluster} (steve with k8s style pagination) succeeds`] = (r) => r.status === 200
-    criteria[`no slow pagination errors (410 Gone) detected`] = (r) => r.status !== 410
-    check(res, criteria)
+    checkPage(res, "steve with k8s style pagination")
 
     try {
       const body = JSON.parse(res.body)
+      // With the SQL cache (vai) enabled, Steve ignores limit/continue and returns the full list in one response, so this loop runs once
       if (body === undefined || body.continue === undefined || firstPageOnly) {
         break
       }
@@ -145,11 +155,7 @@ function listWithSteveStylePagination(url, cookies, filters) {
       urlSuffix
 
     const res = http.get(fullUrl, { cookies: cookies })
-
-    const criteria = {}
-    criteria[`listing ${resource} from cluster ${cluster} (steve style pagination) succeeds`] = (r) => r.status === 200
-    criteria[`no slow pagination errors (410 Gone) detected`] = (r) => r.status !== 410
-    check(res, criteria)
+    checkPage(res, "steve style pagination")
 
     try {
       const body = JSON.parse(res.body)
@@ -176,11 +182,7 @@ function listWithNormanStylePagination(url, cookies) {
   let nextUrl = url + "?limit=" + pageSize
   while (true) {
     const res = http.get(nextUrl, { cookies: cookies })
-
-    const criteria = {}
-    criteria[`listing ${resource} from cluster ${cluster} (norman style pagination) succeeds`] = (r) => r.status === 200
-    criteria[`no slow pagination errors (410 Gone) detected`] = (r) => r.status !== 410
-    check(res, criteria)
+    checkPage(res, "norman style pagination")
 
     try {
       const body = JSON.parse(res.body)
