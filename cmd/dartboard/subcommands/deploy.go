@@ -966,6 +966,12 @@ func chartInstallKubePrometheusStack(r *dart.Dart, cluster *tofu.Cluster, cluste
 		path:      monitoringDashboardsChartPath(chartPath, r.ChartVariables.MonitoringDashboardsVersion),
 	}
 
+	// rancher-webhook validates namespaces and can lose its endpoints after WaitRancher (rollout, failed probes
+	// under load), which fails this install with `no endpoints available for service "rancher-webhook"`
+	if err := kubectl.WaitRancherWebhook(cluster.Kubeconfig); err != nil {
+		return err
+	}
+
 	dashboardValues := getMonitoringDashboardsValues(cluster.ReserveNodeForMonitoring, r.ChartVariables.EnableIPv6, clusterID, clusterName)
 	if err := chartInstall(cluster.Kubeconfig, dashboards, dashboardValues); err != nil {
 		return err

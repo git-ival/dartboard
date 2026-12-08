@@ -362,6 +362,19 @@ func WaitRancher(kubePath string) error {
 	return err
 }
 
+// WaitRancherWebhook waits for rancher-webhook to be available, skipping clusters where Rancher did not install it.
+func WaitRancherWebhook(kubePath string) error {
+	if _, err := GetStatus(kubePath, "deployment", "rancher-webhook", "cattle-system"); err != nil {
+		if strings.Contains(err.Error(), "(NotFound)") {
+			return nil
+		}
+
+		return err
+	}
+
+	return WaitForReadyCondition(kubePath, "deployment", "rancher-webhook", "cattle-system", "available", 10)
+}
+
 func WaitForReadyCondition(kubePath, resource, name, namespace string, condition string, minutes int) error {
 	var err error
 
