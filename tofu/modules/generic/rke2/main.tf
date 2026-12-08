@@ -90,6 +90,7 @@ resource "ssh_sensitive_resource" "first_server_installation" {
       max_pods               = var.max_pods
       node_cidr_mask_size    = var.node_cidr_mask_size
       datastore_endpoint     = var.datastore_endpoint
+      force_ipv4             = local.force_ipv4
     })
     destination = "/tmp/install_rke2.sh"
     permissions = "0700"
@@ -147,6 +148,7 @@ resource "ssh_resource" "additional_server_installation" {
       max_pods               = var.max_pods
       node_cidr_mask_size    = var.node_cidr_mask_size
       datastore_endpoint     = var.datastore_endpoint
+      force_ipv4             = local.force_ipv4
     })
     destination = "/tmp/install_rke2.sh"
     permissions = "0700"
@@ -206,6 +208,7 @@ resource "ssh_resource" "agent_installation" {
       max_pods               = var.max_pods
       node_cidr_mask_size    = var.node_cidr_mask_size
       datastore_endpoint     = var.datastore_endpoint
+      force_ipv4             = local.force_ipv4
     })
     destination = "/tmp/install_rke2.sh"
     permissions = "0700"
@@ -221,6 +224,8 @@ locals {
   // dedicated bastion key, so providers without one keep working.
   bastion_private_key      = try(var.network_config.ssh_bastion_key_path, null) != null ? file(var.network_config.ssh_bastion_key_path) : file(var.ssh_private_key_path)
   get_rke2_path            = "/tmp/get_rke2.sh"
+  // nodes with enable_ipv6 = false still try IPv6 first and stall ~60s per address; non-AWS networks keep the default.
+  force_ipv4               = !try(var.network_config.enable_ipv6, true)
   local_kubernetes_api_url = var.create_tunnels ? "https://${var.sans[0]}:${var.local_kubernetes_api_port}" : "https://${module.server_nodes[0].public_ip}:6443"
   public_sans              = concat(module.server_nodes[*].public_name, module.server_nodes[*].public_ip)
   sans                     = distinct(concat(var.sans, var.public ? local.public_sans : [], module.server_nodes[*].private_ip, module.server_nodes[*].private_name))
