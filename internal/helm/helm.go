@@ -41,6 +41,64 @@ func isTransient(errMsg string) bool {
 	return false
 }
 
+// operationInProgress is helm's error when the release's latest revision is stuck in a pending-* state.
+const operationInProgress = "another operation (install/upgrade/rollback) is in progress"
+
+// pendingRecovery returns the helm subcommand that clears a release stuck in status, or "" if it is not stuck.
+func pendingRecovery(status string) string {
+	switch status {
+	case "pending-install":
+		return "uninstall" // no earlier revision to roll back to
+	case "pending-upgrade", "pending-rollback":
+		return "rollback" // back to the previous revision
+	}
+
+	return ""
+}
+
+// recoverPending clears a pending-* release left by a helm process that died mid-operation (e.g. lost API
+// connection), so the next install attempt is not rejected with operationInProgress.
+// shortcut: assumes no other helm process is operating on the release, add a lock if deploys ever run concurrently.
+func recoverPending(kubecfg, releaseName, namespace string) error {
+	cmd := vendored.Command("helm", "--kubeconfig="+kubecfg, "status", releaseName, "--namespace="+namespace, "-o", "json")
+
+	out, err := cmd.Output()
+	if err != nil {
+		return nil // release absent (or status unreadable): nothing to clear, let the retry report the real error
+	}
+
+	var release struct {
+		Info struct {
+			Status string `json:"status"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(out, &release); err != nil {
+		return fmt.Errorf("parse helm status of %q: %w", releaseName, err)
+	}
+
+	switch pendingRecovery(release.Info.Status) {
+	case "uninstall":
+		logrus.Warnf("helm release %q is stuck in %s, uninstalling before retry", releaseName, release.Info.Status)
+
+		return UninstallIfPresent(kubecfg, releaseName, namespace)
+	case "rollback":
+		logrus.Warnf("helm release %q is stuck in %s, rolling back before retry", releaseName, release.Info.Status)
+
+		cmd := vendored.Command("helm", "--kubeconfig="+kubecfg, "rollback", releaseName, "--namespace="+namespace)
+
+		var errStream strings.Builder
+
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = &errStream
+
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("rollback of stuck helm release %q: %s", releaseName, strings.TrimSpace(errStream.String()))
+		}
+	}
+
+	return nil
+}
+
 func Install(kubecfg, chartLocation, releaseName, namespace string, vals map[string]any, extraArgs ...string) error {
 	args := []string{
 		"--kubeconfig=" + kubecfg,
@@ -78,9 +136,15 @@ func Install(kubecfg, chartLocation, releaseName, namespace string, vals map[str
 
 		cmd.Stderr = &errStream
 		if err := cmd.Run(); err != nil {
-			if attempt < installAttempts && isTransient(errStream.String()) {
-				logrus.Warnf("helm install of %q lost its API connection (attempt %d/%d), retrying", releaseName, attempt, installAttempts)
+			errMsg := errStream.String()
+			if attempt < installAttempts && (isTransient(errMsg) || strings.Contains(errMsg, operationInProgress)) {
+				logrus.Warnf("helm install of %q failed (attempt %d/%d), retrying: %s", releaseName, attempt, installAttempts, strings.TrimSpace(errMsg))
 				time.Sleep(10 * time.Second)
+
+				// a dropped connection can leave the release pending, which would fail every retry
+				if err := recoverPending(kubecfg, releaseName, namespace); err != nil {
+					return fmt.Errorf("%v\n%w", errMsg, err)
+				}
 
 				continue
 			}

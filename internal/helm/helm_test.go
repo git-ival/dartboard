@@ -14,3 +14,18 @@ func TestIsTransient(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingRecovery(t *testing.T) {
+	for status, want := range map[string]string{
+		"pending-install":  "uninstall",
+		"pending-upgrade":  "rollback",
+		"pending-rollback": "rollback",
+		"deployed":         "",
+		"failed":           "",
+		"":                 "",
+	} {
+		if got := pendingRecovery(status); got != want {
+			t.Errorf("pendingRecovery(%q) = %q, want %q", status, got, want)
+		}
+	}
+}
