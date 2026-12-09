@@ -222,8 +222,8 @@ resource "ssh_resource" "agent_installation" {
 locals {
   // Fall back to the node key when the network module does not define a
   // dedicated bastion key, so providers without one keep working.
-  bastion_private_key      = try(var.network_config.ssh_bastion_key_path, null) != null ? file(var.network_config.ssh_bastion_key_path) : file(var.ssh_private_key_path)
-  get_rke2_path            = "/tmp/get_rke2.sh"
+  bastion_private_key = try(var.network_config.ssh_bastion_key_path, null) != null ? file(var.network_config.ssh_bastion_key_path) : file(var.ssh_private_key_path)
+  get_rke2_path       = "/tmp/get_rke2.sh"
   // nodes with enable_ipv6 = false still try IPv6 first and stall ~60s per address; non-AWS networks keep the default.
   force_ipv4               = !try(var.network_config.enable_ipv6, true)
   local_kubernetes_api_url = var.create_tunnels ? "https://${var.sans[0]}:${var.local_kubernetes_api_port}" : "https://${module.server_nodes[0].public_ip}:6443"
