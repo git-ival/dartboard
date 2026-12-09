@@ -141,7 +141,7 @@ if [ -f /etc/os-release ]; then
   . /etc/os-release
 fi
 
-if [ "$${ID}" == "sl-micro" ]; then
+if [ "$${ID,,}" == "sl-micro" ]; then
   if [ -d /data ]; then
     mkdir -p /data/storage
   fi
