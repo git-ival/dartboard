@@ -3,7 +3,11 @@
 set -xe
 
 arch=`uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/'`
-mkdir -p /tmp/rke2-artifacts
+
+# Version-scoped so one RKE2 release never reuses another's artifacts; the
+# artifact filenames themselves do not encode the version.
+artifact_dir="/tmp/rke2-artifacts/${distro_version}"
+mkdir -p "$artifact_dir"
 
 verify_sha256_from_manifest() {
   local archive="$1"
@@ -13,7 +17,7 @@ verify_sha256_from_manifest() {
   expected=$(awk -v archive="$${archive}" '$2 == archive { print $1; exit }' "$${checksums_file}")
   if [ -z "$${expected}" ]; then
     echo "SHA256 verification FAILED for $${archive}: no matching entry in $${checksums_file}" >&2
-    exit 1
+    return 1
   fi
 
   if command -v sha256sum >/dev/null 2>&1; then
@@ -29,23 +33,42 @@ verify_sha256_from_manifest() {
     echo "SHA256 verification succeeded for $${archive}"
   else
     echo "SHA256 verification FAILED for $${archive}" >&2
-    exit 1
+    return 1
   fi
 }
 
-pushd /tmp/rke2-artifacts
+pushd "$artifact_dir"
   version=$(echo "${distro_version}" | sed 's/+/%2B/g')
   # bounded so a stalled transfer fails the apply instead of hanging it; -c resumes on retry
   wget_opts="-c --timeout=60 --tries=5 --waitretry=10 --retry-connrefused%{ if force_ipv4 } -4%{ endif }"
-  wget $wget_opts https://prime.ribs.rancher.io/rke2/"$version"/rke2-images-core.linux-"$arch".tar.gz
-  wget $wget_opts https://prime.ribs.rancher.io/rke2/"$version"/rke2-images-canal.linux-"$arch".tar.gz
-  wget $wget_opts https://prime.ribs.rancher.io/rke2/"$version"/rke2-images-calico.linux-"$arch".tar.gz
-  wget $wget_opts https://prime.ribs.rancher.io/rke2/"$version"/rke2.linux-"$arch".tar.gz
-  wget $wget_opts https://prime.ribs.rancher.io/rke2/"$version"/sha256sum-"$arch".txt
-  verify_sha256_from_manifest "rke2-images-core.linux-$arch.tar.gz" "sha256sum-$arch.txt"
-  verify_sha256_from_manifest "rke2-images-canal.linux-$arch.tar.gz" "sha256sum-$arch.txt"
-  verify_sha256_from_manifest "rke2-images-calico.linux-$arch.tar.gz" "sha256sum-$arch.txt"
-  verify_sha256_from_manifest "rke2.linux-$arch.tar.gz" "sha256sum-$arch.txt"
+
+  # A -c resume can treat a stale or corrupt file as "already complete" (HTTP 416),
+  # so verify every artifact and refetch once from scratch on any mismatch.
+  fetch_artifact() {
+    local url="$1"
+    local archive="$2"
+    local attempt
+
+    for attempt in 1 2; do
+      wget $wget_opts "$url" || true
+      if verify_sha256_from_manifest "$archive" "sha256sum-$arch.txt"; then
+        return 0
+      fi
+      echo "Removing $archive and re-downloading" >&2
+      rm -f "$archive"
+    done
+
+    echo "SHA256 verification FAILED for $archive after re-download" >&2
+    exit 1
+  }
+
+  base_url=https://prime.ribs.rancher.io/rke2/"$version"
+  # Refresh the manifest every run (no -c) so it always matches the requested version.
+  wget --timeout=60 --tries=5 --waitretry=10 --retry-connrefused%{ if force_ipv4 } -4%{ endif } "$base_url"/sha256sum-"$arch".txt
+  fetch_artifact "$base_url"/rke2-images-core.linux-"$arch".tar.gz "rke2-images-core.linux-$arch.tar.gz"
+  fetch_artifact "$base_url"/rke2-images-canal.linux-"$arch".tar.gz "rke2-images-canal.linux-$arch.tar.gz"
+  fetch_artifact "$base_url"/rke2-images-calico.linux-"$arch".tar.gz "rke2-images-calico.linux-$arch.tar.gz"
+  fetch_artifact "$base_url"/rke2.linux-"$arch".tar.gz "rke2.linux-$arch.tar.gz"
 popd
 
 # use data disk if available (see mount_ephemeral.sh)
@@ -217,7 +240,7 @@ for (( i=1; i<=MAX_RETRIES; i++ )); do
     status=$?
   fi
 
-  sudo env INSTALL_RKE2_ARTIFACT_PATH=/tmp/rke2-artifacts INSTALL_RKE2_VERSION="$${INSTALL_RKE2_VERSION}" INSTALL_RKE2_TYPE="$${INSTALL_RKE2_TYPE}" sh "$${installer_path}"
+  sudo env INSTALL_RKE2_ARTIFACT_PATH="$${artifact_dir}" INSTALL_RKE2_VERSION="$${INSTALL_RKE2_VERSION}" INSTALL_RKE2_TYPE="$${INSTALL_RKE2_TYPE}" sh "$${installer_path}"
   status=$?
 
   if [ $status -eq 0 ]; then
