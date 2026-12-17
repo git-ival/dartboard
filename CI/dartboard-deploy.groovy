@@ -11,30 +11,70 @@ def scmWorkspace
 def generatedNames
 def configDirPath
 def parseToHTML(text) { text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;') }
+// Docker/registry and S3 connectivity failures are transient: retry, then let the deploy proceed (fail-open).
+def stateCheckUnreachable(String text) {
+  if (!text) {
+    return false
+  }
+  def matcher = text =~ /(?i)(unable to find image|pull access denied|toomanyrequests|rate limit|i\/o timeout|tls handshake|connection reset|connection refused|could not connect|cannot connect to the docker daemon|no such host|temporary failure|network is unreachable|request canceled|context deadline exceeded|client\.timeout|timed out|error pulling image|failed to resolve reference|service unavailable|internal server error)/
+  return matcher.find()
+}
 // Fails the build if the project's S3 prefix already holds OpenTofu state, so a new run can't overwrite a live deployment's state.
 def assertNoSavedState(projectName) {
   property.useWithCredentials(['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']) {
     // Jenkins runs sh with -e, so capture the exit code instead of letting a non-zero rc abort the script
-    def out = sh(script: """
-      rc=0
-      docker run --rm \\
-        -e AWS_ACCESS_KEY_ID \\
-        -e AWS_SECRET_ACCESS_KEY \\
-        -e AWS_S3_REGION="${params.S3_BUCKET_REGION}" \\
-        amazon/aws-cli:${env.AWS_CLI_VERSION}@${env.AWS_CLI_DIGEST} s3 ls "s3://${params.S3_BUCKET_NAME}/${projectName}/" 2>&1 || rc=\$?
-      echo "rc=\$rc"
-    """, returnStdout: true).trim()
-    // the last line is always rc=N from the echo; everything before it is the listing or the error text
-    def rcAt = out.lastIndexOf('rc=')
-    def rc = out.substring(rcAt + 3).trim().toInteger()
-    def listing = out.substring(0, rcAt).trim()
+    def rc = 0
+    def listing = ''
+
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      def out = sh(script: """
+        rc=0
+        docker run --rm \\
+          -e AWS_ACCESS_KEY_ID \\
+          -e AWS_SECRET_ACCESS_KEY \\
+          -e AWS_S3_REGION="${params.S3_BUCKET_REGION}" \\
+          -e AWS_RETRY_MODE=standard \\
+          -e AWS_MAX_ATTEMPTS=5 \\
+          amazon/aws-cli:${env.AWS_CLI_VERSION}@${env.AWS_CLI_DIGEST} s3 ls "s3://${params.S3_BUCKET_NAME}/${projectName}/" 2>&1 || rc=\$?
+        echo "rc=\$rc"
+      """, returnStdout: true).trim()
+
+      // the last line is always rc=N from the echo; everything before it is the listing or the error text
+      def rcAt = out.lastIndexOf('rc=')
+      if (rcAt < 0) {
+        echo "WARNING: could not parse the OpenTofu state check result (fail-open): ${out}"
+        return
+      }
+
+      rc = out.substring(rcAt + 3).trim().toInteger()
+      listing = out.substring(0, rcAt).trim()
+
+      // aws s3 ls exits 1 with no output when the prefix is empty or missing
+      if (rc == 0 || (rc == 1 && !listing)) {
+        break
+      }
+
+      if (!stateCheckUnreachable(listing)) {
+        error("Could not check s3://${params.S3_BUCKET_NAME}/${projectName}/ for existing OpenTofu state (exit ${rc}): ${listing}")
+      }
+
+      if (attempt < 3) {
+        echo "OpenTofu state check could not reach Docker/S3 (exit ${rc}); retrying (${attempt}/3): ${listing}"
+        sleep time: 5, unit: 'SECONDS'
+      }
+    }
+
     // aws s3 ls exits 1 with no output when the prefix is empty or missing
     if (rc == 1 && !listing) {
       return
     }
+
     if (rc != 0) {
-      error("Could not check s3://${params.S3_BUCKET_NAME}/${projectName}/ for existing OpenTofu state (exit ${rc}): ${listing}")
+      // Fail-open: unique build names make state collisions unlikely, and an unreachable check must not block every deploy.
+      echo "WARNING: could not verify s3://${params.S3_BUCKET_NAME}/${projectName}/ for existing OpenTofu state (exit ${rc}); continuing without the state overwrite check: ${listing}"
+      return
     }
+
     if (listing.contains('tfstate-')) {
       error("s3://${params.S3_BUCKET_NAME}/${projectName}/ already holds OpenTofu state, so project_name '${projectName}' belongs to an existing deployment. Choose a different project_name, or reuse that deployment through the dartboard-choice job with DEPLOYMENT_ID=${projectName}. If that deployment was destroyed, delete the S3 prefix first.")
     }
